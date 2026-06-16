@@ -23,10 +23,16 @@ public class ReceiptHandleMessage {
 
     private final ReceiptHandle receiptHandle;
     private final String messageId;
+    private final String liteTopic;
 
     public ReceiptHandleMessage(ReceiptHandle receiptHandle, String messageId) {
+        this(receiptHandle, messageId, null);
+    }
+
+    public ReceiptHandleMessage(ReceiptHandle receiptHandle, String messageId, String liteTopic) {
         this.receiptHandle = receiptHandle;
         this.messageId = messageId;
+        this.liteTopic = liteTopic;
     }
 
     public ReceiptHandle getReceiptHandle() {
@@ -35,5 +41,9 @@ public class ReceiptHandleMessage {
 
     public String getMessageId() {
         return messageId;
+    }
+
+    public String getLiteTopic() {
+        return liteTopic;
     }
 }

@@ -21,6 +21,7 @@ import com.google.common.base.Preconditions;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.rocketmq.common.MixAll;
 import org.apache.rocketmq.common.constant.LoggerName;
@@ -35,8 +36,8 @@ import org.apache.rocketmq.store.exception.ConsumeQueueException;
 public class QueueOffsetOperator {
     private static final Logger log = LoggerFactory.getLogger(LoggerName.STORE_LOGGER_NAME);
 
-    private ConcurrentMap<String, Long> topicQueueTable = new ConcurrentHashMap<>(1024);
-    private ConcurrentMap<String, Long> batchTopicQueueTable = new ConcurrentHashMap<>(1024);
+    private ConcurrentMap<String, AtomicLong> topicQueueTable = new ConcurrentHashMap<>(1024);
+    private ConcurrentMap<String, AtomicLong> batchTopicQueueTable = new ConcurrentHashMap<>(1024);
 
     /**
      * {TOPIC}-{QUEUE_ID} --> NEXT Consume Queue Offset
@@ -44,29 +45,33 @@ public class QueueOffsetOperator {
     private ConcurrentMap<String/* topic-queue-id */, Long/* offset */> lmqTopicQueueTable = new ConcurrentHashMap<>(1024);
 
     public long getQueueOffset(String topicQueueKey) {
-        return ConcurrentHashMapUtils.computeIfAbsent(this.topicQueueTable, topicQueueKey, k -> 0L);
+        AtomicLong counter = ConcurrentHashMapUtils.computeIfAbsent(this.topicQueueTable, topicQueueKey, k -> new AtomicLong(0));
+        return counter.get();
     }
 
     public Long getTopicQueueNextOffset(String topicQueueKey) {
-        return this.topicQueueTable.get(topicQueueKey);
+        AtomicLong counter = this.topicQueueTable.get(topicQueueKey);
+        return counter == null ? null : counter.get();
     }
 
     public void increaseQueueOffset(String topicQueueKey, short messageNum) {
-        Long queueOffset = ConcurrentHashMapUtils.computeIfAbsent(this.topicQueueTable, topicQueueKey, k -> 0L);
-        topicQueueTable.put(topicQueueKey, queueOffset + messageNum);
+        AtomicLong counter = ConcurrentHashMapUtils.computeIfAbsent(this.topicQueueTable, topicQueueKey, k -> new AtomicLong(0));
+        counter.addAndGet(messageNum);
     }
 
     public void updateQueueOffset(String topicQueueKey, long offset) {
-        this.topicQueueTable.put(topicQueueKey, offset);
+        AtomicLong counter = ConcurrentHashMapUtils.computeIfAbsent(this.topicQueueTable, topicQueueKey, k -> new AtomicLong(0));
+        counter.set(offset);
     }
 
     public long getBatchQueueOffset(String topicQueueKey) {
-        return ConcurrentHashMapUtils.computeIfAbsent(this.batchTopicQueueTable, topicQueueKey, k -> 0L);
+        AtomicLong counter = ConcurrentHashMapUtils.computeIfAbsent(this.batchTopicQueueTable, topicQueueKey, k -> new AtomicLong(0));
+        return counter.get();
     }
 
     public void increaseBatchQueueOffset(String topicQueueKey, short messageNum) {
-        Long batchQueueOffset = ConcurrentHashMapUtils.computeIfAbsent(this.batchTopicQueueTable, topicQueueKey, k -> 0L);
-        this.batchTopicQueueTable.put(topicQueueKey, batchQueueOffset + messageNum);
+        AtomicLong counter = ConcurrentHashMapUtils.computeIfAbsent(this.batchTopicQueueTable, topicQueueKey, k -> new AtomicLong(0));
+        counter.addAndGet(messageNum);
     }
 
     public long getLmqOffset(String topic, int queueId, OffsetInitializer callback) throws ConsumeQueueException {
@@ -94,8 +99,8 @@ public class QueueOffsetOperator {
     }
 
     public long currentQueueOffset(String topicQueueKey) {
-        Long currentQueueOffset = this.topicQueueTable.get(topicQueueKey);
-        return currentQueueOffset == null ? 0L : currentQueueOffset;
+        AtomicLong counter = this.topicQueueTable.get(topicQueueKey);
+        return counter == null ? 0L : counter.get();
     }
 
     public synchronized void remove(String topic, Integer queueId) {
@@ -109,7 +114,11 @@ public class QueueOffsetOperator {
     }
 
     public void setTopicQueueTable(ConcurrentMap<String, Long> topicQueueTable) {
-        this.topicQueueTable = topicQueueTable;
+        ConcurrentMap<String, AtomicLong> table = new ConcurrentHashMap<>(topicQueueTable.size() * 2);
+        for (Map.Entry<String, Long> entry : topicQueueTable.entrySet()) {
+            table.put(entry.getKey(), new AtomicLong(entry.getValue()));
+        }
+        this.topicQueueTable = table;
     }
 
     public void setLmqTopicQueueTable(ConcurrentMap<String, Long> lmqTopicQueueTable) {
@@ -123,10 +132,18 @@ public class QueueOffsetOperator {
     }
 
     public ConcurrentMap<String, Long> getTopicQueueTable() {
-        return topicQueueTable;
+        ConcurrentMap<String, Long> snapshot = new ConcurrentHashMap<>(this.topicQueueTable.size() * 2);
+        for (Map.Entry<String, AtomicLong> entry : this.topicQueueTable.entrySet()) {
+            snapshot.put(entry.getKey(), entry.getValue().get());
+        }
+        return snapshot;
     }
 
     public void setBatchTopicQueueTable(ConcurrentMap<String, Long> batchTopicQueueTable) {
-        this.batchTopicQueueTable = batchTopicQueueTable;
+        ConcurrentMap<String, AtomicLong> table = new ConcurrentHashMap<>(batchTopicQueueTable.size() * 2);
+        for (Map.Entry<String, Long> entry : batchTopicQueueTable.entrySet()) {
+            table.put(entry.getKey(), new AtomicLong(entry.getValue()));
+        }
+        this.batchTopicQueueTable = table;
     }
 }

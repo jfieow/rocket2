@@ -20,7 +20,6 @@ import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.FileRegion;
 import io.opentelemetry.api.common.Attributes;
-import java.util.concurrent.TimeUnit;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.rocketmq.broker.BrokerController;
 import org.apache.rocketmq.broker.pagecache.OneMessageTransfer;
@@ -122,7 +121,7 @@ public class QueryMessageProcessor implements NettyRequestProcessor {
                             .put(LABEL_RESPONSE_CODE, RemotingHelper.getResponseCodeDesc(response.getCode()))
                             .put(LABEL_RESULT, remotingMetricsManager.getWriteAndFlushResult(future))
                             .build();
-                        remotingMetricsManager.getRpcLatency().record(request.getProcessTimer().elapsed(TimeUnit.MILLISECONDS), attributes);
+                        remotingMetricsManager.getRpcLatency().record(request.processTimerElapsedMs(), attributes);
                         if (!future.isSuccess()) {
                             LOGGER.error("transfer query message by page cache failed, ", future.cause());
                         }
@@ -168,7 +167,7 @@ public class QueryMessageProcessor implements NettyRequestProcessor {
                             .put(LABEL_RESPONSE_CODE, RemotingHelper.getResponseCodeDesc(response.getCode()))
                             .put(LABEL_RESULT, remotingMetricsManager.getWriteAndFlushResult(future))
                             .build();
-                        remotingMetricsManager.getRpcLatency().record(request.getProcessTimer().elapsed(TimeUnit.MILLISECONDS), attributes);
+                        remotingMetricsManager.getRpcLatency().record(request.processTimerElapsedMs(), attributes);
                         if (!future.isSuccess()) {
                             LOGGER.error("Transfer one message from page cache failed, ", future.cause());
                         }

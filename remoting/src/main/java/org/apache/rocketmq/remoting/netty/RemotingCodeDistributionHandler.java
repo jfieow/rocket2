@@ -30,8 +30,25 @@ import org.apache.rocketmq.remoting.protocol.RemotingCommand;
 @ChannelHandler.Sharable
 public class RemotingCodeDistributionHandler extends ChannelDuplexHandler {
 
+    /**
+     * Immutable holder for a cached code→adder pair.  Published via a single volatile
+     * write so racing threads always observe a consistent pair (never a mixed code from
+     * one update with an adder from another).
+     */
+    private static final class CachedCounter {
+        final int code;
+        final LongAdder adder;
+
+        CachedCounter(int code, LongAdder adder) {
+            this.code = code;
+            this.adder = adder;
+        }
+    }
+
     private final ConcurrentMap<Integer, LongAdder> inboundDistribution;
     private final ConcurrentMap<Integer, LongAdder> outboundDistribution;
+    private volatile CachedCounter lastIn;
+    private volatile CachedCounter lastOut;
 
     public RemotingCodeDistributionHandler() {
         inboundDistribution = new ConcurrentHashMap<>();
@@ -39,12 +56,24 @@ public class RemotingCodeDistributionHandler extends ChannelDuplexHandler {
     }
 
     private void countInbound(int requestCode) {
+        CachedCounter cached = lastIn;
+        if (cached != null && cached.code == requestCode) {
+            cached.adder.increment();
+            return;
+        }
         LongAdder item = inboundDistribution.computeIfAbsent(requestCode, k -> new LongAdder());
+        lastIn = new CachedCounter(requestCode, item);
         item.increment();
     }
 
     private void countOutbound(int responseCode) {
+        CachedCounter cached = lastOut;
+        if (cached != null && cached.code == responseCode) {
+            cached.adder.increment();
+            return;
+        }
         LongAdder item = outboundDistribution.computeIfAbsent(responseCode, k -> new LongAdder());
+        lastOut = new CachedCounter(responseCode, item);
         item.increment();
     }
 

@@ -72,6 +72,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
@@ -105,6 +106,7 @@ import static org.apache.rocketmq.broker.metrics.BrokerMetricsConstant.LABEL_CON
 import static org.apache.rocketmq.broker.metrics.BrokerMetricsConstant.LABEL_CONSUME_MODE_KEY;
 import static org.apache.rocketmq.broker.metrics.BrokerMetricsConstant.LABEL_IS_RETRY_KEY;
 import static org.apache.rocketmq.broker.metrics.BrokerMetricsConstant.LABEL_IS_SYSTEM_KEY;
+import static org.apache.rocketmq.broker.metrics.BrokerMetricsConstant.LABEL_MESSAGE_TYPE_KEY;
 import static org.apache.rocketmq.broker.metrics.BrokerMetricsConstant.LABEL_LANGUAGE_KEY;
 import static org.apache.rocketmq.broker.metrics.BrokerMetricsConstant.LABEL_NODE_ID;
 import static org.apache.rocketmq.broker.metrics.BrokerMetricsConstant.LABEL_NODE_TYPE;
@@ -164,6 +166,12 @@ public class BrokerMetricsManager {
     private LongCounter rollBackMessagesTotal = new NopLongCounter();
     private LongHistogram transactionFinishLatency = new NopLongHistogram();
 
+    private final ConcurrentHashMap<String, Attributes> topicAttributesCache = new ConcurrentHashMap<>();
+    private volatile String lastTopicName;
+    private volatile String lastTopicMsgType;
+    private volatile boolean lastTopicIsSystem;
+    private volatile Attributes lastTopicAttributes;
+
     private final RemotingMetricsManager remotingMetricsManager;
     private final PopMetricsManager popMetricsManager;
 
@@ -193,6 +201,26 @@ public class BrokerMetricsManager {
         attributesBuilder = attributesBuilderSupplier.get();
         labelMap.forEach(attributesBuilder::put);
         return attributesBuilder;
+    }
+
+    public Attributes getOrBuildTopicAttributes(String topic, String messageType, boolean isSystem) {
+        Attributes lastAttrs = this.lastTopicAttributes;
+        if (lastAttrs != null && isSystem == this.lastTopicIsSystem && topic.equals(this.lastTopicName) && messageType.equals(this.lastTopicMsgType)) {
+            return lastAttrs;
+        }
+        String cacheKey = topic + '|' + messageType + '|' + isSystem;
+        Attributes attrs = topicAttributesCache.computeIfAbsent(cacheKey, k ->
+            newAttributesBuilder()
+                .put(LABEL_TOPIC_KEY, topic)
+                .put(LABEL_MESSAGE_TYPE_KEY, messageType)
+                .put(LABEL_IS_SYSTEM_KEY, isSystem)
+                .build()
+        );
+        this.lastTopicName = topic;
+        this.lastTopicMsgType = messageType;
+        this.lastTopicIsSystem = isSystem;
+        this.lastTopicAttributes = attrs;
+        return attrs;
     }
 
     private Attributes buildLagAttributes(ConsumerLagCalculator.BaseCalculateResult result) {

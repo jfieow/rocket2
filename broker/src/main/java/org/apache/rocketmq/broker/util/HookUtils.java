@@ -41,6 +41,23 @@ import org.apache.rocketmq.store.config.BrokerRole;
 import org.apache.rocketmq.store.queue.ConsumeQueueStoreInterface;
 import org.apache.rocketmq.store.timer.TimerMessageStore;
 
+/**
+ * Pre-processing utilities invoked before putting a message to the store.
+ *
+ * <p>All methods are static and called sequentially from
+ * {@code SendMessageProcessor#asyncSendMessage}:
+ * <ol>
+ *   <li>{@link #checkBeforePutMessage} — validates store state, topic length,
+ *       body presence, and OS page cache pressure</li>
+ *   <li>{@link #checkInnerBatch} — checks inner-batch sysFlag consistency</li>
+ *   <li>{@link #handleScheduleMessage} — routes timer and delay-level messages
+ *       to {@code TIMER_TOPIC} or {@code SCHEDULE_TOPIC}</li>
+ *   <li>{@link #handleLmqQuota} — enforces Light Message Queue limits</li>
+ * </ol>
+ *
+ * <p>If any step returns a non-null {@link PutMessageResult}, the operation is
+ * aborted immediately.
+ */
 public class HookUtils {
 
     protected static final Logger LOG = LoggerFactory.getLogger(LoggerName.BROKER_LOGGER_NAME);
@@ -130,9 +147,12 @@ public class HookUtils {
     public static PutMessageResult handleScheduleMessage(BrokerController brokerController,
         final MessageExtBrokerInner msg) {
         final int tranType = MessageSysFlag.getTransactionValue(msg.getSysFlag());
+        // normal message or committed message can be delayed
         if (tranType == MessageSysFlag.TRANSACTION_NOT_TYPE
             || tranType == MessageSysFlag.TRANSACTION_COMMIT_TYPE) {
+            // is timer topic
             if (!isRolledTimerMessage(msg)) {
+                // double check, has delay level or, is timer topic and has delivery time
                 if (checkIfTimerMessage(msg)) {
                     if (!brokerController.getMessageStoreConfig().isTimerWheelEnable()) {
                         //wheel timer is not enabled, reject the message
@@ -144,7 +164,7 @@ public class HookUtils {
                     }
                 }
             }
-            // Delay Delivery
+            // Delay Delivery, useless with default config
             if (msg.getDelayTimeLevel() > 0) {
                 transformDelayLevelMessage(brokerController, msg);
             }
@@ -201,10 +221,34 @@ public class HookUtils {
         return null != msg.getProperty(MessageConst.PROPERTY_TIMER_DELIVER_MS) || null != msg.getProperty(MessageConst.PROPERTY_TIMER_DELAY_MS) || null != msg.getProperty(MessageConst.PROPERTY_TIMER_DELAY_SEC);
     }
 
+    /**
+     * Transform a timer message and redirect it to the timer wheel topic.
+     *
+     * <p>Parses the delivery time from {@code PROPERTY_TIMER_DELAY_SEC},
+     * {@code PROPERTY_TIMER_DELAY_MS}, or {@code PROPERTY_TIMER_DELIVER_MS}.
+     * The time is aligned to {@code timerPrecisionMs} boundaries to match
+     * the TimerWheel tick resolution.
+     *
+     * <p>The original topic and queue are saved as properties.
+     * topic was changed to {@link TimerMessageStore#TIMER_TOPIC},
+     * queue was changed to 0
+     *
+     * <p>Rejection conditions:
+     * <ul>
+     *   <li>Non-delay-level messages exceeding {@code timerMaxDelaySec}</li>
+     *   <li>TimerWheel slot congestion ({@link TimerMessageStore#isReject})</li>
+     * </ul>
+     *
+     * @param brokerController the broker controller
+     * @param msg              the message to transform
+     * @return a non-null {@link PutMessageResult} if the message is rejected
+     */
     private static PutMessageResult transformTimerMessage(BrokerController brokerController,
         MessageExtBrokerInner msg) {
         //do transform
         int delayLevel = msg.getDelayTimeLevel();
+
+        // calculate deliver time
         long deliverMs;
         try {
             if (msg.getProperty(MessageConst.PROPERTY_TIMER_DELAY_SEC) != null) {
@@ -217,21 +261,28 @@ public class HookUtils {
         } catch (Exception e) {
             return new PutMessageResult(PutMessageStatus.WHEEL_TIMER_MSG_ILLEGAL, null);
         }
+
         if (deliverMs > System.currentTimeMillis()) {
+            // default value of timerMaxDelaySec is 3600 * 24 * 3
             if (delayLevel <= 0 && deliverMs - System.currentTimeMillis() > brokerController.getMessageStoreConfig().getTimerMaxDelaySec() * 1000L) {
                 return new PutMessageResult(PutMessageStatus.WHEEL_TIMER_MSG_ILLEGAL, null);
             }
 
+            // precision operation
             int timerPrecisionMs = brokerController.getMessageStoreConfig().getTimerPrecisionMs();
             if (deliverMs % timerPrecisionMs == 0) {
+                // Exactly on boundary → move one tick earlier
                 deliverMs -= timerPrecisionMs;
             } else {
+                // Not on boundary → round down to nearest tick
                 deliverMs = deliverMs / timerPrecisionMs * timerPrecisionMs;
             }
 
+            // flow control, always skip with default config
             if (brokerController.getTimerMessageStore().isReject(deliverMs)) {
                 return new PutMessageResult(PutMessageStatus.WHEEL_TIMER_FLOW_CONTROL, null);
             }
+
             MessageAccessor.putProperty(msg, MessageConst.PROPERTY_TIMER_OUT_MS, deliverMs + "");
             MessageAccessor.putProperty(msg, MessageConst.PROPERTY_REAL_TOPIC, msg.getTopic());
             MessageAccessor.putProperty(msg, MessageConst.PROPERTY_REAL_QUEUE_ID, String.valueOf(msg.getQueueId()));

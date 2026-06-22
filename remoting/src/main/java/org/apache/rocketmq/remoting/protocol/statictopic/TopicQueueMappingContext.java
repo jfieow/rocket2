@@ -20,6 +20,8 @@ import com.google.common.collect.ImmutableList;
 import java.util.List;
 
 public class TopicQueueMappingContext  {
+    public static final TopicQueueMappingContext EMPTY = new TopicQueueMappingContext(null, null, null, null, null);
+
     private String topic;
     private Integer globalId;
     private TopicQueueMappingDetail mappingDetail;

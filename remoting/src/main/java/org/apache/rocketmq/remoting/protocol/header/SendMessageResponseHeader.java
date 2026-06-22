@@ -97,12 +97,20 @@ public class SendMessageResponseHeader implements CommandCustomHeader, FastCodes
         return queueId;
     }
 
+    public void setQueueId(int queueId) {
+        this.queueId = queueId;
+    }
+
     public void setQueueId(Integer queueId) {
         this.queueId = queueId;
     }
 
     public Long getQueueOffset() {
         return queueOffset;
+    }
+
+    public void setQueueOffset(long queueOffset) {
+        this.queueOffset = queueOffset;
     }
 
     public void setQueueOffset(Long queueOffset) {
